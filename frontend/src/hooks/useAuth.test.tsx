@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { server } from '../mocks/server';
 import { AuthProvider, useAuth } from './useAuth';
@@ -9,10 +10,6 @@ import { AuthProvider, useAuth } from './useAuth';
 // at the hook boundary: render `useAuth` inside an `AuthProvider`, drive MSW
 // to return either a success body or an error body, assert on the returned
 // `Promise<string | null>` shape every consumer relies on.
-
-function Wrapper({ children }: { children: ReactNode }) {
-  return <AuthProvider>{children}</AuthProvider>;
-}
 
 const session = {
   access_token: 'access.token.body',
@@ -28,7 +25,26 @@ function setupHook() {
       () => new HttpResponse(null, { status: 401 }),
     ),
   );
-  return renderHook(() => useAuth(), { wrapper: Wrapper });
+  // AuthProvider calls useQueryClient (logout clears the cache), so it needs a
+  // QueryClientProvider ancestor. Fresh client per setup for test isolation;
+  // retry:false so an erroring handler rejects at once. Exposed on the return
+  // so the logout-clears-cache test can inspect it.
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  function Wrapper({ children }: { children: ReactNode }) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>{children}</AuthProvider>
+      </QueryClientProvider>
+    );
+  }
+  return Object.assign(
+    renderHook(() => useAuth(), { wrapper: Wrapper }),
+    {
+      queryClient,
+    },
+  );
 }
 
 describe('useAuth', () => {
@@ -243,6 +259,180 @@ describe('useAuth', () => {
         err = await result.current.changePassword('wrong', 'new-secret!');
       });
       expect(err).toBe('Current password is incorrect');
+    });
+  });
+
+  describe('logout (#209 — leave session first)', () => {
+    // Log in so the API client holds an access token; `getMySession` /
+    // `leaveSession` go through `apiFetch`, which attaches it.
+    async function loggedInHook() {
+      const view = setupHook();
+      await waitFor(() => {
+        expect(view.result.current.isLoading).toBe(false);
+      });
+      server.use(
+        http.post('/api/v1/auth/login', () => HttpResponse.json(session)),
+      );
+      await act(async () => {
+        await view.result.current.login('alice', 'hunter2');
+      });
+      expect(view.result.current.isAuthenticated).toBe(true);
+      return view;
+    }
+
+    it('leaves the current session before POSTing logout, then clears auth', async () => {
+      const { result } = await loggedInHook();
+
+      const calls: string[] = [];
+      let leftSessionId: string | undefined;
+      server.use(
+        http.get('/api/v1/sessions/mine', () => {
+          calls.push('mine');
+          return HttpResponse.json({ session_id: 's1' });
+        }),
+        http.post('/api/v1/sessions/:id/leave', ({ params }) => {
+          calls.push('leave');
+          leftSessionId = params.id as string;
+          return new HttpResponse(null, { status: 204 });
+        }),
+        http.post('/api/v1/auth/logout', () => {
+          calls.push('logout');
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+
+      await act(async () => {
+        await result.current.logout();
+      });
+
+      // Leave is called with the live session id, strictly before the logout
+      // POST (which revokes the refresh token), then local auth is cleared.
+      expect(leftSessionId).toBe('s1');
+      expect(calls).toEqual(['mine', 'leave', 'logout']);
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(result.current.user).toBeNull();
+    });
+
+    it('still signs out after attempting the leave when leaving fails', async () => {
+      const { result } = await loggedInHook();
+
+      const calls: string[] = [];
+      server.use(
+        http.get('/api/v1/sessions/mine', () => {
+          calls.push('mine');
+          return HttpResponse.json({ session_id: 's1' });
+        }),
+        // Leave errors (500, not a 401 — no refresh path); logout must proceed.
+        http.post('/api/v1/sessions/:id/leave', () => {
+          calls.push('leave');
+          return HttpResponse.json({ error: 'leave failed' }, { status: 500 });
+        }),
+        http.post('/api/v1/auth/logout', () => {
+          calls.push('logout');
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+
+      await act(async () => {
+        await result.current.logout();
+      });
+
+      // Leave was attempted (and failed) strictly before the logout POST; the
+      // failure was swallowed and sign-out completed regardless.
+      expect(calls).toEqual(['mine', 'leave', 'logout']);
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(result.current.user).toBeNull();
+    });
+
+    it('does not call leaveSession when not in a session', async () => {
+      const { result } = await loggedInHook();
+
+      let leaveCalled = false;
+      let logoutPosted = false;
+      server.use(
+        http.get('/api/v1/sessions/mine', () =>
+          HttpResponse.json({ session_id: null }),
+        ),
+        http.post('/api/v1/sessions/:id/leave', () => {
+          leaveCalled = true;
+          return new HttpResponse(null, { status: 204 });
+        }),
+        http.post('/api/v1/auth/logout', () => {
+          logoutPosted = true;
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+
+      await act(async () => {
+        await result.current.logout();
+      });
+
+      expect(leaveCalled).toBe(false);
+      expect(logoutPosted).toBe(true);
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(result.current.user).toBeNull();
+    });
+
+    it('skips leaveSession and still signs out when fetching the current session errors', async () => {
+      const { result } = await loggedInHook();
+
+      let leaveCalled = false;
+      let logoutPosted = false;
+      server.use(
+        // getMySession swallows a non-ok /mine and resolves to null, so leave
+        // is skipped — a different path to the no-session outcome than a null
+        // body, and one a slow/erroring sessions service hits in practice.
+        http.get('/api/v1/sessions/mine', () =>
+          HttpResponse.json({ error: 'boom' }, { status: 500 }),
+        ),
+        http.post('/api/v1/sessions/:id/leave', () => {
+          leaveCalled = true;
+          return new HttpResponse(null, { status: 204 });
+        }),
+        http.post('/api/v1/auth/logout', () => {
+          logoutPosted = true;
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+
+      await act(async () => {
+        await result.current.logout();
+      });
+
+      expect(leaveCalled).toBe(false);
+      expect(logoutPosted).toBe(true);
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(result.current.user).toBeNull();
+    });
+
+    it('clears the query cache on logout so a later login starts clean', async () => {
+      const { result, queryClient } = await loggedInHook();
+
+      // Simulate cached data from before logout (e.g. the ['my-session'] query
+      // Home/BottomNav share). getMySession in logout() goes through apiFetch,
+      // not useQuery, so it never populates this key itself.
+      queryClient.setQueryData(['my-session'], 's1');
+      expect(queryClient.getQueryData(['my-session'])).toBe('s1');
+
+      server.use(
+        http.get('/api/v1/sessions/mine', () =>
+          HttpResponse.json({ session_id: null }),
+        ),
+        http.post(
+          '/api/v1/auth/logout',
+          () => new HttpResponse(null, { status: 204 }),
+        ),
+      );
+
+      await act(async () => {
+        await result.current.logout();
+      });
+
+      // queryClient.clear() ran, so no pre-logout data survives into the next
+      // login on this tab (a stale ['my-session'] can't flash the old session).
+      expect(queryClient.getQueryData(['my-session'])).toBeUndefined();
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(result.current.user).toBeNull();
     });
   });
 });
