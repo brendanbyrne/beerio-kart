@@ -49,6 +49,7 @@ function SessionView({ id }: { id: SessionId }) {
     void queryClient.invalidateQueries({ queryKey: ['session', id] });
   };
   const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
   const [joiningSession, setJoiningSession] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [headerExpanded, setHeaderExpanded] = useState(false);
@@ -61,11 +62,13 @@ function SessionView({ id }: { id: SessionId }) {
 
   const handleLeave = async () => {
     setLeaving(true);
+    setLeaveError(null);
     try {
       await leaveSession(id);
       invalidateMembership();
       void navigate('/');
-    } catch {
+    } catch (e) {
+      setLeaveError(e instanceof Error ? e.message : 'Failed to leave session');
       setLeaving(false);
     }
   };
@@ -445,15 +448,20 @@ function SessionView({ id }: { id: SessionId }) {
         </div>
 
         {isParticipant ? (
-          <button
-            onClick={() => {
-              void handleLeave();
-            }}
-            disabled={leaving}
-            className="w-full py-3 text-sm font-medium text-danger bg-white border border-red-200 rounded-xl disabled:opacity-50 active:bg-red-50 transition-colors"
-          >
-            {leaving ? 'Leaving...' : 'Leave Session'}
-          </button>
+          <div className="space-y-2">
+            <button
+              onClick={() => {
+                void handleLeave();
+              }}
+              disabled={leaving}
+              className="w-full py-3 text-sm font-medium text-danger bg-white border border-red-200 rounded-xl disabled:opacity-50 active:bg-red-50 transition-colors"
+            >
+              {leaving ? 'Leaving...' : 'Leave Session'}
+            </button>
+            {leaveError && (
+              <p className="text-xs text-danger text-center">{leaveError}</p>
+            )}
+          </div>
         ) : (
           <div className="space-y-2">
             <button
