@@ -287,8 +287,9 @@ These would change the calculus enough to revisit the decision:
 - [sea-orm-macros entity_model.rs](https://github.com/SeaQL/sea-orm/blob/master/sea-orm-macros/src/derives/entity_model.rs)
 - [sea-query table/column.rs (extra, generated)](https://github.com/SeaQL/sea-query/blob/master/src/table/column.rs)
 - [sea-query index/create.rs (and_where)](https://github.com/SeaQL/sea-query/blob/master/src/index/create.rs)
-- Issues: [#872](https://github.com/SeaQL/sea-orm/issues/872), [#2666](https://github.com/SeaQL/sea-orm/issues/2666), [#2812](https://github.com/SeaQL/sea-orm/issues/2812), [#2889](https://github.com/SeaQL/sea-orm/issues/2889), [#2953](https://github.com/SeaQL/sea-orm/issues/2953), [#2983](https://github.com/SeaQL/sea-orm/issues/2983), [#3015](https://github.com/SeaQL/sea-orm/pull/3015)
+- Issues: [#872](https://github.com/SeaQL/sea-orm/issues/872), [#2666](https://github.com/SeaQL/sea-orm/issues/2666), [#2812](https://github.com/SeaQL/sea-orm/issues/2812), [#2889](https://github.com/SeaQL/sea-orm/issues/2889), [#2953](https://github.com/SeaQL/sea-orm/issues/2953), #2983, [#3015](https://github.com/SeaQL/sea-orm/pull/3015)
 
 ## Document history
 
 - 2026-05-03 — Initial document. Captures the SeaORM 2.0 entity-first evaluation and the decision to stay on schema-first with hand-corrected entities for tables that have partial unique indexes.
+- 2026-12-21 — De-linked the Sources reference to sea-orm issue #2983: the upstream issue now 404s (removed), tripping the repo-wide link-check. Kept the number as a plain historical reference. Companion hygiene pass excluded three bot-hostile/rate-limited hosts (deepwiki, openreview, smithery) in `.lycheeignore`.

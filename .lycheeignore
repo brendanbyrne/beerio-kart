@@ -45,3 +45,19 @@
 # answers lychee with 415 Unsupported Media Type rather than serving the
 # page to a bot; the link is live for human readers.
 ^https?://(www\.)?fabiopereira\.me/
+
+# deepwiki.com: 429 Too Many Requests — aggressive anti-bot rate limiting (429
+# to a browser UA too), not a dead page. Referenced from
+# docs/designs/2026-05-04-build-orchestration.md.
+^https?://deepwiki\.com/
+
+# openreview.net: 403 anti-bot on unauthenticated PDF links (403 to a browser UA
+# too); the paper is real. Referenced from the archived (frozen)
+# docs/designs/archive/2026-05-04-design-doc-restructure.md.
+^https?://openreview\.net/
+
+# smithery.ai: client-side-routed SPA — skill deep-links 404 to any non-JS
+# fetcher (lychee and curl alike) but resolve for human readers. Referenced only
+# from the archived (frozen) 2026-05-04-design-doc-restructure.md, so excluded
+# rather than editing a frozen snapshot.
+^https?://(www\.)?smithery\.ai/
