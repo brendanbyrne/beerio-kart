@@ -339,4 +339,26 @@ describe('Session', () => {
     await user.click(screen.getByRole('button', { name: /player/i }));
     expect(await screen.findByText('▲')).toBeInTheDocument();
   });
+
+  it('shows an error message when leaving the session fails', async () => {
+    server.use(
+      http.get('/api/v1/sessions/s1', () => HttpResponse.json(hostSession)),
+      http.get('/api/v1/sessions/mine', () =>
+        HttpResponse.json({ session_id: 's1' }),
+      ),
+      http.post('/api/v1/sessions/s1/leave', () =>
+        HttpResponse.json({ error: 'Could not leave' }, { status: 500 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderSession();
+
+    const leaveButton = await screen.findByRole('button', {
+      name: /leave session/i,
+    });
+    await user.click(leaveButton);
+
+    expect(await screen.findByText('Could not leave')).toBeInTheDocument();
+    expect(leaveButton).not.toBeDisabled();
+  });
 });
