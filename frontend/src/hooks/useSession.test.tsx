@@ -125,4 +125,35 @@ describe('useSession', () => {
       { timeout: 4000 },
     );
   });
+
+  it('keeps the session active when a poll fails with a server error', async () => {
+    let calls = 0;
+    server.use(
+      http.get('/api/v1/sessions/:id', () => {
+        calls += 1;
+        if (calls === 2) {
+          return new HttpResponse(null, { status: 500 });
+        }
+        return HttpResponse.json(activeSession);
+      }),
+    );
+
+    const { result } = renderHook(() => useSession(sid), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => {
+      expect(result.current.session?.status).toBe('active');
+    });
+
+    await waitFor(
+      () => {
+        expect(calls).toBeGreaterThanOrEqual(2);
+      },
+      { timeout: 4000 },
+    );
+
+    expect(result.current.ended).toBe(false);
+    expect(result.current.session?.status).toBe('active');
+  });
 });

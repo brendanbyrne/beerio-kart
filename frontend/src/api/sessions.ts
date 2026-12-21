@@ -63,7 +63,7 @@ export async function getSession(
 ): Promise<SessionDetail | null> {
   const res = await apiFetch(`/api/v1/sessions/${id}`, { signal });
   if (res.status === 404) return null;
-  if (!res.ok) return null;
+  if (!res.ok) throw new ApiErrorException(await parseApiError(res));
   return parseBody(SessionDetailSchema, res);
 }
 
