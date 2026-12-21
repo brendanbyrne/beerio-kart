@@ -666,6 +666,8 @@ function SlideToConfirm({
   const [offsetX, setOffsetX] = useState(0);
   const [trackWidth, setTrackWidth] = useState(280);
   const thumbW = 44;
+  // Reserve 4px horizontal padding on both sides (thumb renders at left: offsetX + 4).
+  const maxOffset = Math.max(0, trackWidth - thumbW - 8);
 
   // Measure track width after mount and on resize
   useEffect(() => {
@@ -683,8 +685,8 @@ function SlideToConfirm({
     if (!dragging || confirmed || !trackRef.current) return;
     const rect = trackRef.current.getBoundingClientRect();
     const x = Math.min(
-      Math.max(0, clientX - rect.left - thumbW / 2),
-      trackWidth - thumbW,
+      Math.max(0, clientX - rect.left - thumbW / 2 - 4),
+      maxOffset,
     );
     setOffsetX(x);
   };
@@ -692,9 +694,9 @@ function SlideToConfirm({
   const handleEnd = () => {
     if (!dragging) return;
     setDragging(false);
-    const threshold = trackWidth - thumbW - 4;
+    const threshold = Math.max(0, maxOffset - 4);
     if (offsetX >= threshold) {
-      setOffsetX(trackWidth - thumbW);
+      setOffsetX(maxOffset);
       onConfirm();
     } else {
       setOffsetX(0);
@@ -720,7 +722,7 @@ function SlideToConfirm({
     );
   }
 
-  const progress = Math.min(offsetX / (trackWidth - thumbW || 1), 1);
+  const progress = Math.min(offsetX / (maxOffset || 1), 1);
 
   return (
     <div
