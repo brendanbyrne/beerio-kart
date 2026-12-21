@@ -342,9 +342,9 @@ pub async fn next_track(
 /// # Errors
 ///
 /// Returns `NotFound` if the session doesn't exist; `Conflict` if the
-/// session is closed; `BadRequest` if there is no track to skip; `Conflict`
-/// if any runs were already submitted for the current race; `Internal` for
-/// unexpected DB failures.
+/// session is closed; `Forbidden` if `user_id` is not an active participant;
+/// `BadRequest` if there is no track to skip or if any runs were already
+/// submitted for the current race; `Internal` for unexpected DB failures.
 #[tracing::instrument(
     skip(db, user_id),
     fields(session_id = %session_id, user_id = %user_id),
@@ -355,6 +355,7 @@ pub async fn skip_turn(
     user_id: &UserId,
 ) -> Result<SessionRaceInfo, Error> {
     helpers::load_active_session(db, session_id).await?;
+    helpers::require_active_participant(db, session_id, user_id).await?;
 
     // Find the most recent race
     let current_race = db_query(
@@ -639,6 +640,21 @@ mod tests {
         // Non-host participant should be able to skip
         let rerolled = skip_turn(&db, &session.id, &user_id).await.unwrap();
         assert_ne!(rerolled.track_id, original.track_id);
+    }
+
+    #[tokio::test]
+    async fn test_skip_turn_rejects_non_participant() {
+        let db = setup_db().await;
+        seed_tracks_for_test(&db).await;
+        let host_id = create_user(&db, "host").await;
+        let outsider_id = create_user(&db, "outsider").await;
+        let session = create_session(&db, &host_id, "random").await.unwrap();
+        next_track(&db, &session.id, &host_id).await.unwrap();
+
+        match skip_turn(&db, &session.id, &outsider_id).await {
+            Err(e) => assert_eq!(e.code(), ErrorCode::Forbidden),
+            Ok(_) => panic!("non-participant skip_turn must be Forbidden, got Ok"),
+        }
     }
 
     #[tokio::test]
