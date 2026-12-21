@@ -165,14 +165,16 @@ describe('getSession', () => {
     expect(await getSession(SessionId('s1'))).toBeNull();
   });
 
-  it('returns null on a server error', async () => {
+  it('throws on a server error', async () => {
     server.use(
       http.get(
         '/api/v1/sessions/s1',
         () => new HttpResponse(null, { status: 500 }),
       ),
     );
-    expect(await getSession(SessionId('s1'))).toBeNull();
+    await expect(getSession(SessionId('s1'))).rejects.toBeInstanceOf(
+      ApiErrorException,
+    );
   });
 });
 

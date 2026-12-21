@@ -23,7 +23,7 @@ export function useSession(id: SessionId) {
     queryKey: ['session', id],
     queryFn: ({ signal }) => getSession(id, signal),
     refetchInterval: (q) =>
-      q.state.data == null || q.state.data.status === 'closed'
+      q.state.data === null || q.state.data?.status === 'closed'
         ? false
         : POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,
