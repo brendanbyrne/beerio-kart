@@ -6,6 +6,7 @@ import {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   apiFetch,
   getAccessToken,
@@ -53,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
   // Kept as useCallback (a react.md § 7 carve-out): clearAuth is a transitive
   // dependency of the mount effect below and is registered into module scope
@@ -202,6 +204,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Even if the server call fails, clear local state
     }
     clearAuth();
+    // Drop all cached queries so a later login on the same tab can't briefly
+    // read this (signed-out) user's data — e.g. a stale ['my-session'] still
+    // pointing at the session we just left. Logout is a clean slate. The
+    // involuntary sign-out path (handleAuthFailure → clearAuth) deliberately
+    // does NOT clear: it preserves membership so the user resumes (ADR-0041).
+    queryClient.clear();
   };
 
   return (
