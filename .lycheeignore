@@ -61,3 +61,14 @@
 # from the archived (frozen) 2026-05-04-design-doc-restructure.md, so excluded
 # rather than editing a frozen snapshot.
 ^https?://(www\.)?smithery\.ai/
+
+# testing.googleblog.com (Google Testing Blog): Google intermittently rate-limits
+# CI runner IPs and redirects to a google.com/sorry interstitial (429) — the same
+# links pass from a normal network and on back-to-back runs. The articles (e.g.
+# "Change-Detector Tests Considered Harmful") are stable, canonical references
+# cited from docs/coding-standards/testing.md. Same CI-IP class as nx.dev /
+# tanstack.com above.
+^https?://testing\.googleblog\.com/
+# The /sorry rate-limit interstitial itself, in case a failed lychee attempt
+# recorded the redirected URL into lychee/out.md and the retry re-scans it.
+^https?://(www\.)?google\.com/sorry/
