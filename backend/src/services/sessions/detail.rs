@@ -124,10 +124,10 @@ pub struct SessionDetail {
     /// All races for this session, oldest first.
     pub races: Vec<RaceInfo>,
     /// Pending races for the requesting user, oldest first. Empty if the
-    /// user has no unresolved races, or all their pending races have expired
-    /// (each race is submittable for 1 hour from its creation — ADR-0035).
-    /// The API returns all matching rows; the UI applies the "max 3 pending"
-    /// cap.
+    /// user has no unresolved races, or once the session has closed (pending
+    /// races stay submittable for as long as the session is alive; there is
+    /// no per-race timer — ADR-0037). The API returns all matching rows; the
+    /// UI applies the "max 3 pending" cap.
     pub your_pending: Vec<SessionRaceInfo>,
 }
 
@@ -370,40 +370,7 @@ pub async fn list_races(
         .await?
         .ok_or_else(|| Error::NotFound("Session not found".to_string()))?;
 
-    let rows = db_query(
-        RaceHistoryRow::find_by_statement(sea_orm::Statement::from_sql_and_values(
-            db.get_database_backend(),
-            r#"
-        SELECT sr.id, sr.race_number, sr.track_id,
-               t.name AS track_name, c.name AS cup_name,
-               COUNT(r.id) AS run_count, sr.created_at
-        FROM session_races sr
-        JOIN tracks t ON sr.track_id = t.id
-        JOIN cups c ON t.cup_id = c.id
-        LEFT JOIN runs r ON r.session_race_id = sr.id
-        WHERE sr.session_id = $1
-        GROUP BY sr.id
-        ORDER BY sr.race_number ASC
-        "#,
-            [session_id.into()],
-        ))
-        .all(db),
-    )
-    .await?;
-
-    rows.into_iter()
-        .map(|r| {
-            Ok(RaceInfo {
-                id: SessionRaceId::from_db(&r.id)?,
-                race_number: r.race_number,
-                track_id: r.track_id,
-                track_name: r.track_name,
-                cup_name: r.cup_name,
-                run_count: r.run_count,
-                created_at: r.created_at.and_utc(),
-            })
-        })
-        .collect()
+    load_race_history(db, session_id).await
 }
 
 #[cfg(test)]
