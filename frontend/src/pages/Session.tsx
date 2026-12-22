@@ -167,6 +167,9 @@ function SessionView({ id }: { id: SessionId }) {
   const submissions = currentRace?.submissions ?? [];
   const mySubmission = submissions.find((s) => s.user_id === user?.id);
   const hasSubmitted = !!mySubmission;
+  // The backend rejects skip-turn once anyone has submitted a run for the
+  // current race (#216), so only offer the button while it can succeed.
+  const canSkipTrack = submissions.length === 0;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
@@ -286,7 +289,12 @@ function SessionView({ id }: { id: SessionId }) {
                 onClick={() => {
                   void handleSkipTrack();
                 }}
-                disabled={skippingTrack}
+                disabled={skippingTrack || !canSkipTrack}
+                title={
+                  canSkipTrack
+                    ? undefined
+                    : "Can't skip — a time was already submitted"
+                }
                 className="w-full py-2.5 text-sm font-medium text-gray-500 bg-white border border-gray-200 rounded-xl disabled:opacity-50 active:bg-gray-50 transition-colors"
               >
                 {skippingTrack ? 'Re-rolling...' : 'Skip Track'}

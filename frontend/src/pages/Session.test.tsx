@@ -317,6 +317,23 @@ describe('Session', () => {
     expect(screen.getByText(formatTime(83456))).toBeInTheDocument();
   });
 
+  it('disables Skip Track once a time has been submitted for the race (#216)', async () => {
+    server.use(
+      http.get('/api/v1/sessions/s1', () =>
+        HttpResponse.json(sessionWithMySubmission(false)),
+      ),
+      http.get('/api/v1/sessions/mine', () =>
+        HttpResponse.json({ session_id: 's1' }),
+      ),
+    );
+    renderSession();
+
+    // The backend rejects skip-turn after any submission, so the button must
+    // not be actionable.
+    await screen.findByText('Your Time');
+    expect(screen.getByRole('button', { name: /skip track/i })).toBeDisabled();
+  });
+
   it('swaps a broken track image for a placeholder and expands the participant header', async () => {
     server.use(
       http.get('/api/v1/sessions/s1', () => HttpResponse.json(hostSession)),
