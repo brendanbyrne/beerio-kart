@@ -1,44 +1,52 @@
 # Codecov configuration
 # Docs: https://docs.codecov.com/docs/codecovyml-reference
+#
+# PLAN LIMITATION — read before touching the statuses below. Only the `patch`
+# statuses ever post. Codecov emits `patch` alone for accounts on its team tier
+# (which includes the current free Developer plan, `users-developer`), and this
+# repo's account is on that tier: `codecov/project/*` has never posted on any PR
+# or main commit, and the PR comment is Codecov's fixed patch-only team-tier
+# template. No setting in this file changes that; only moving the account off
+# the team tier (e.g. to Pro) does. Don't add `codecov/project/*` to the
+# branch-protection ruleset unless the plan changes and the checks are seen
+# posting — a required check that never posts deadlocks every PR. See
+# docs/branch-protection.md and Issue #239.
 
 coverage:
   status:
     project:
+      # Inert on the current plan (see the header). Kept so a base-relative
+      # "don't regress vs. main" status appears on its own if the plan ever
+      # changes: track base-branch coverage, tolerating 0.5% of noise.
       backend:
         flags: [backend]
-        # Track base-branch coverage; don't regress, tolerate small noise.
         target: auto
         threshold: 0.5%
-        informational: false  # blocking status check
+        informational: false
       frontend:
         flags: [frontend]
         target: auto
         threshold: 0.5%
-        # Reports a pass/fail status from PR-H1 (Issue #185) on (was
-        # informational). PR-H2 (Issue #193) instrumented and un-ignored the
-        # frontend while it was still largely untested, so it set this
-        # informational to avoid a red X on every PR; PR-H1's coverage backfill
-        # closed that gap. A project-coverage regression now shows X like
-        # backend's — though that only *blocks merge* once `main` has a branch-
-        # protection rule requiring these checks (none today). The frontend
-        # *patch* status below has reported since PR-H2.
-        informational: false  # pass/fail status check (not informational)
+        informational: false
     patch:
+      # Pass/fail on new/changed lines. Both are required checks in the `main`
+      # branch-protection ruleset (docs/branch-protection.md).
       backend:
         flags: [backend]
         # New/changed code must be 80% covered.
         target: 80%
         threshold: 0%
-        informational: false  # blocking status check
+        informational: false
       frontend:
         flags: [frontend]
         target: 80%
         threshold: 0%
-        informational: false  # blocking status check
+        informational: false
 
 # Per-flag scoping. carryforward keeps a flag's last-known coverage when its
-# CI workflow is skipped — each coverage workflow is path-filtered to its own
-# subtree, so a one-sided PR uploads only one flag.
+# upload is skipped: backend.yml is path-filtered on PRs, so a frontend- or
+# docs-only PR uploads only the `frontend` flag (frontend.yml runs on every PR)
+# and `backend` carries forward.
 flag_management:
   default_rules:
     carryforward: true
@@ -59,7 +67,9 @@ ignore:
   - "backend/src/main.rs"              # Server wiring
   - "backend/src/seed.rs"              # One-time seeding at startup
 
-# Comment settings — what Codecov posts on PRs.
+# Comment settings — what Codecov posts on PRs. On the current plan `layout` is
+# ignored: the team-tier comment is a fixed patch-only template (see the
+# header). `layout` takes effect only off the team tier.
 comment:
   layout: "reach,diff,flags,files,footer"
   behavior: default

@@ -5,12 +5,13 @@ name: Backend
 # has its own coverage workflow (frontend.yml), and Codecov's flag carryforward
 # keeps the `backend` flag stable on the PRs that skip it.
 #
-# Pushes to `main` are deliberately NOT path-filtered (Issue #195): every commit
-# on main uploads backend coverage, so Codecov always has a base report for the
-# codecov/project/backend comparison. A docs-/frontend-only main commit would
-# otherwise leave a base gap — the reason project status doesn't post today. A
-# frontend-only PR's backend flag then carries forward from this base. See
-# docs/branch-protection.md.
+# Pushes to `main` are NOT path-filtered. Issue #195 added that so every main
+# commit would give codecov/project/backend a base report, on the theory that
+# missing bases were why project status never posted. The theory was wrong:
+# Codecov never emits project statuses for this account's plan tier (Issue
+# #239; docs/branch-protection.md). The always-run is kept for now: it costs one
+# coverage run per main push, and it still runs the backend suite post-merge
+# for changes the pull_request path filter misses (e.g. rust-toolchain.toml).
 on:
   pull_request:
     paths:

@@ -40,7 +40,7 @@ Layout assumes a thumb-reachable bottom-nav region; the design principles in [`d
 - **Flow / integration tests:** End-to-end tests that span multiple screens and don't map to a single source file live under `frontend/src/__tests__/`, using React Testing Library + MSW to mock the API. Cover the major user flows (login → create session → submit run, etc.). The directory may not exist until the first such flow test is written.
 - **What doesn't need tests:** Pure presentational components with no interactive behavior, thin layout wrappers, generated types, app shell code that just composes children, one-time bootstrap. **If the PR can't name a user-visible behavior that would silently break, the test is theater.**
 - **Test naming:** Sentences. `it('rejects an empty username', ...)`, not `it('test1', ...)`.
-- **CI:** `bun test` runs on every PR; `vitest run --coverage` uploads to Codecov, mirroring the backend setup in [`docs/design.md`](../docs/design.md) § Coverage & CI.
+- **CI:** `bun run test:coverage` (`vitest run --coverage`) runs on every PR and uploads to Codecov, mirroring the backend setup in [`docs/design.md`](../docs/design.md) § Coverage & CI.
 
 The infrastructure for this (Vitest, React Testing Library, MSW, the coverage CI job) is set up by PR-H2 in the frontend compliance plan. That PR is sequenced ahead of the runtime-behavior PRs (B2, C1, C2, E1, F1) so each of them lands with tests.
 
