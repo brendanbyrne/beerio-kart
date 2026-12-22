@@ -19,10 +19,51 @@ use super::types::SessionRaceInfo;
 use crate::{
     domain::{ImagePath, SessionId, SessionRaceId, UserId},
     entities::{cups, runs, session_race_participations, session_races},
-    error::Error,
+    error::{Error, ErrorCode},
     services::helpers,
     timeout::{db_query, db_txn},
 };
+
+/// Client message when a concurrent `next_track` / `skip_turn` already
+/// claimed the race slot (#75) — e.g. a double-tapped "Next Track".
+const RACE_ALREADY_ADVANCED: &str = "Race already advanced; refresh to see current state";
+
+/// Insert a `session_races` row, translating a lost race on the
+/// `UNIQUE(session_id, race_number)` constraint into a specific 409 (#75).
+///
+/// Two concurrent callers can compute the same `race_number`; the unique
+/// constraint lets exactly one win. Without this mapping the loser gets the
+/// generic "Resource already exists" safety-net message from
+/// `From<DbErr> for Error`, which tells the user nothing useful.
+async fn insert_race_row<C: ConnectionTrait>(
+    db: &C,
+    session_id: &SessionId,
+    race_id: &SessionRaceId,
+    race_number: i32,
+    track_id: i32,
+) -> Result<session_races::Model, Error> {
+    let insert = session_races::ActiveModel {
+        id: Set(race_id.into()),
+        session_id: Set(session_id.into()),
+        race_number: Set(race_number),
+        track_id: Set(track_id),
+        chosen_by: Set(None),
+        created_at: NotSet,
+    }
+    .insert(db);
+    match db_query(insert).await {
+        Err(Error::Conflict {
+            code: ErrorCode::Conflict,
+            detail,
+            ..
+        }) => Err(Error::Conflict {
+            client: RACE_ALREADY_ADVANCED.into(),
+            code: ErrorCode::Conflict,
+            detail,
+        }),
+        other => other,
+    }
+}
 
 /// Row shape for the pending-races query.
 #[derive(Debug, FromQueryResult)]
@@ -290,19 +331,9 @@ pub async fn next_track(
     let txn = db_txn(db.begin()).await?;
 
     // Capture the inserted row so we can echo its `before_save`-stamped
-    // `created_at` back in the response.
-    let inserted = db_query(
-        session_races::ActiveModel {
-            id: Set((&race_id).into()),
-            session_id: Set(session_id.into()),
-            race_number: Set(new_race_number),
-            track_id: Set(chosen.id),
-            chosen_by: Set(None),
-            created_at: NotSet,
-        }
-        .insert(&txn),
-    )
-    .await?;
+    // `created_at` back in the response. A concurrent call that already took
+    // `new_race_number` surfaces here as a specific 409 (#75).
+    let inserted = insert_race_row(&txn, session_id, &race_id, new_race_number, chosen.id).await?;
 
     helpers::insert_race_participations(&txn, session_id, &race_id).await?;
 
@@ -344,7 +375,8 @@ pub async fn next_track(
 /// Returns `NotFound` if the session doesn't exist; `Conflict` if the
 /// session is closed; `Forbidden` if `user_id` is not an active participant;
 /// `BadRequest` if there is no track to skip or if any runs were already
-/// submitted for the current race; `Internal` for unexpected DB failures.
+/// submitted for the current race; `Conflict` if a concurrent call already
+/// replaced the current race; `Internal` for unexpected DB failures.
 #[tracing::instrument(
     skip(db, user_id),
     fields(session_id = %session_id, user_id = %user_id),
@@ -357,12 +389,19 @@ pub async fn skip_turn(
     helpers::load_active_session(db, session_id).await?;
     helpers::require_active_participant(db, session_id, user_id).await?;
 
+    // Read the current race, check it has no runs, and replace it all inside
+    // one transaction (#75). Previously the "no runs submitted" check ran
+    // outside the transaction, so a run submitted between the check and the
+    // delete could race the replacement. Early `return`s drop `txn`, which
+    // rolls it back.
+    let txn = db_txn(db.begin()).await?;
+
     // Find the most recent race
     let current_race = db_query(
         session_races::Entity::find()
             .filter(session_races::Column::SessionId.eq(session_id))
             .order_by_desc(session_races::Column::RaceNumber)
-            .one(db),
+            .one(&txn),
     )
     .await?
     .ok_or_else(|| Error::bad_request("No track to skip"))?;
@@ -371,7 +410,7 @@ pub async fn skip_turn(
     let run_count = db_query(
         runs::Entity::find()
             .filter(runs::Column::SessionRaceId.eq(&current_race.id))
-            .count(db),
+            .count(&txn),
     )
     .await?;
 
@@ -387,37 +426,27 @@ pub async fn skip_turn(
     let used_races = db_query(
         session_races::Entity::find()
             .filter(session_races::Column::SessionId.eq(session_id))
-            .all(db),
+            .all(&txn),
     )
     .await?;
     let exclude_ids: Vec<i32> = used_races.iter().map(|r| r.track_id).collect();
 
-    let chosen = helpers::pick_random_track(db, &exclude_ids, &[skipped_track_id]).await?;
+    let chosen = helpers::pick_random_track(&txn, &exclude_ids, &[skipped_track_id]).await?;
 
     let race_id = SessionRaceId::new_v4();
 
-    // Delete old race + insert new one + snapshot present users in a single
-    // transaction. The old race's `session_race_participations` rows cascade
-    // away with the delete; the new race gets a fresh snapshot of who's
-    // currently present.
-    let txn = db_txn(db.begin()).await?;
-
-    db_query(current_race.delete(&txn)).await?;
+    // Delete old race + insert new one + snapshot present users. The old
+    // race's `session_race_participations` rows cascade away with the delete;
+    // the new race gets a fresh snapshot of who's currently present. Zero rows
+    // deleted means a concurrent skip already replaced this race.
+    let deleted = db_query(current_race.delete(&txn)).await?;
+    if deleted.rows_affected == 0 {
+        return Err(Error::conflict(RACE_ALREADY_ADVANCED));
+    }
 
     // Capture the inserted row so we can echo its `before_save`-stamped
     // `created_at` back in the response.
-    let inserted = db_query(
-        session_races::ActiveModel {
-            id: Set((&race_id).into()),
-            session_id: Set(session_id.into()),
-            race_number: Set(keep_race_number),
-            track_id: Set(chosen.id),
-            chosen_by: Set(None),
-            created_at: NotSet,
-        }
-        .insert(&txn),
-    )
-    .await?;
+    let inserted = insert_race_row(&txn, session_id, &race_id, keep_race_number, chosen.id).await?;
 
     helpers::insert_race_participations(&txn, session_id, &race_id).await?;
 
@@ -655,6 +684,54 @@ mod tests {
             Err(e) => assert_eq!(e.code(), ErrorCode::Forbidden),
             Ok(_) => panic!("non-participant skip_turn must be Forbidden, got Ok"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_insert_race_row_duplicate_number_returns_race_already_advanced() {
+        // Simulates the loser of a concurrent next_track (#75): both callers
+        // computed the same race_number, the first insert won.
+        let db = setup_db().await;
+        seed_tracks_for_test(&db).await;
+        let host_id = create_user(&db, "host").await;
+        let session = create_session(&db, &host_id, "random").await.unwrap();
+
+        insert_race_row(&db, &session.id, &SessionRaceId::new_v4(), 1, 1)
+            .await
+            .unwrap();
+
+        match insert_race_row(&db, &session.id, &SessionRaceId::new_v4(), 1, 2).await {
+            Err(e) => {
+                assert_eq!(e.code(), ErrorCode::Conflict);
+                assert!(e.to_string().contains("Race already advanced"), "got: {e}");
+            }
+            Ok(_) => panic!("duplicate race_number must be Conflict, got Ok"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_concurrent_next_track_never_returns_internal_error() {
+        // Two simultaneous next_track calls (#75): each must either succeed
+        // with a distinct race_number or lose cleanly with a 409 — never 500.
+        let db = setup_db().await;
+        seed_tracks_for_test(&db).await;
+        let host_id = create_user(&db, "host").await;
+        let session = create_session(&db, &host_id, "random").await.unwrap();
+
+        let (a, b) = tokio::join!(
+            next_track(&db, &session.id, &host_id),
+            next_track(&db, &session.id, &host_id),
+        );
+
+        let mut numbers = Vec::new();
+        for result in <[_; 2]>::from((a, b)) {
+            match result {
+                Ok(race) => numbers.push(race.race_number),
+                Err(e) => assert_eq!(e.code(), ErrorCode::Conflict, "got: {e}"),
+            }
+        }
+        assert!(!numbers.is_empty(), "at least one call must succeed");
+        let unique: std::collections::HashSet<_> = numbers.iter().collect();
+        assert_eq!(unique.len(), numbers.len(), "race numbers must be distinct");
     }
 
     #[tokio::test]
