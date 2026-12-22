@@ -42,20 +42,31 @@ including the repo owner. Each entry below is safe on that axis:
 
 **Deliberately *not* required:**
 
-- **`codecov/project/*`** — not yet required, but the likely *cause* of it not
-  posting is now fixed. Project coverage is a base-relative comparison ("did
-  total coverage regress vs. `main`?"), so it needs a coverage report at the
-  PR's base commit — and many `main` commits had none (a docs- or one-sided
-  commit where the path-filtered coverage workflows skipped uploaded nothing,
-  so Codecov had no base to compare against and withheld the status, while
-  `patch` — an absolute threshold on the diff — still posted). This PR closes
-  that gap: `frontend.yml` always-runs, and `backend.yml` always-runs on `main`
-  pushes, so every `main` commit now carries a coverage report for both flags
-  (a one-sided PR's missing flag fills via carryforward from that base). Once
-  this lands, `codecov/project/*` should begin posting. The remaining follow-up
-  is to confirm it posts reliably on a few PRs, *then* add the two contexts here
-  and to the ruleset — requiring a context that doesn't post would deadlock
-  every PR, so it stays verify-then-require.
+- **`codecov/project/*`** — not required, and it **can't be** on the current
+  Codecov plan. Requiring a context that never posts would deadlock every PR,
+  so it stays out unless the plan changes **and** the checks are seen posting.
+  - *Why it never posts:* Codecov emits only `patch` statuses for accounts on
+    its team tier (which includes the current free Developer plan,
+    `users-developer`) —
+    [the gate in Codecov's source](https://github.com/codecov/umbrella/blob/d86e51f86cb8ceee93e813acb2c2a1c8a783c748/apps/worker/services/notification/__init__.py#L71-L101)
+    — and this repo's account is on that tier. `codecov/project/*` has never
+    posted on any PR or `main` commit (2026-12-21 sweep). No `codecov.yml`
+    setting changes this; only moving the account off the team tier (e.g. to
+    Pro) does.
+  - *How to tell:* Codecov's PR comment is its fixed team-tier template — patch
+    coverage only, ignoring `codecov.yml`'s `comment.layout`, with a "Thoughts
+    on this report? Let us know!" footer that links to
+    `github.com/codecov/feedback/issues/255` (only that template uses that
+    link). Or check Codecov → this repo → **Configuration**, which lists
+    "Project coverage" as "Available with Pro Plan".
+  - *Not missing base reports:* an earlier diagnosis blamed those, but after
+    #236 made every `main` push upload both flags the status still never
+    appeared — and with a missing base, Codecov posts "No report found to
+    compare against", not silence (Issue
+    [#239](https://github.com/brendanbyrne/beerio-kart/issues/239), closed as
+    not planned).
+  - A CI-side guard against losing coverage is tracked in
+    [#253](https://github.com/brendanbyrne/beerio-kart/issues/253).
 - **`link-check`** — path-filtered to `**/*.md` (skips on code-only PRs, so it
   can't be required without the always-run treatment) and prone to transient
   per-host flakes that would block merges on infrastructure unrelated to the PR.
@@ -182,3 +193,10 @@ become a small follow-up PR rather than a direct commit.
   checks deadlock-safe. Required set decided as the always-posting checks only
   (`codecov/project/*` and `link-check` excluded, with reasons). Records the
   single-identity limitation on enforcing "never merge your own PR."
+- 2026-12-21 — `codecov/project/*` reclassified from "verify-then-require
+  follow-up" to "plan-gated — never posts": Codecov emits only `patch` statuses
+  for team-tier accounts (incl. the current free Developer plan), so the
+  missing-base diagnosis was wrong. Issue
+  [#239](https://github.com/brendanbyrne/beerio-kart/issues/239) closed as not
+  planned; CI-side guard tracked in
+  [#253](https://github.com/brendanbyrne/beerio-kart/issues/253).
